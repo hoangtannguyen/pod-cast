@@ -939,6 +939,8 @@
                             <option value="nhau">🍻 Quán nhậu vỉa hè</option>
                             <option value="food">🍜 Quán ăn</option>
                             <option value="game">🎮 Phòng game</option>
+                            <option value="temple">🛕 Chùa</option>
+                            <option value="football">⚽ Sân bóng đá</option>
                         </select>
                         <!-- Per viewer: rain sound (rain theme only) and party lights -->
                         <span class="chill-rain-wrap" id="chillRainWrap" hidden>
@@ -948,6 +950,8 @@
                                 <label class="chill-rain-vol">🔈 <input type="range" id="chillRainVol" min="0" max="100" step="1" aria-label="Âm lượng tiếng mưa"> 🔊</label>
                             </span>
                         </span>
+                        <!-- Temple theme only: light incense in front of the Buddha picture for a while, the whole room sees it -->
+                        <button type="button" class="chill-toggle" id="chillIncenseBtn" aria-pressed="false" title="Thắp hương" hidden>🙏 Thắp hương</button>
                         <button type="button" class="chill-toggle" id="chillParty" aria-pressed="false" title="Party mode: đèn theo nhạc">🪩 Party mode</button>
                         <button type="button" class="chill-skin-btn" id="chillSkinBtn" aria-controls="chillSkinPop" aria-expanded="false" title="Chọn nhân vật">🎭 Nhân vật</button>
                     </div>
@@ -957,7 +961,10 @@
             <div class="chill-scene" id="chillScene" data-chill-theme="lounge">
                 <!-- Wall: night city window with string lights, pendant bulbs, plants (decoration only) -->
                 <div class="chill-window" aria-hidden="true"><span class="chill-drops"></span></div>
-                <div class="chill-ambience" aria-hidden="true"></div>
+                <div class="chill-ambience" aria-hidden="true">
+                    <!-- Temple theme: incense bowl, tap to light; sticks burn while anyone's incense does (chill.{userId}.incense) -->
+                    <span class="chill-incense" id="chillIncense" title="Thắp hương"></span>
+                </div>
                 <!-- Party mode: the room dims, beams sweep, the LEDs change color -->
                 <div class="chill-dim" aria-hidden="true"><i></i><i></i></div>
                 <div class="chill-lights" id="chillLights"></div>
@@ -999,6 +1006,13 @@
                     <div class="chill-nextup" id="chillNextUpBar" hidden><span id="chillNextUp"></span></div>
                 </div>
                 <div class="chill-floor" id="chillFloor"></div>
+                <!-- Football theme mini game (this viewer only): walk through the ball to kick it into a side goal -->
+                <div class="chill-pitch" aria-hidden="true">
+                    <span class="chill-goal is-left"></span>
+                    <span class="chill-goal is-right"></span>
+                    <span class="chill-ball" id="chillBall">⚽</span>
+                    <span class="chill-score" id="chillScore">0 - 0</span>
+                </div>
                 <aside class="chill-chat-feed" id="chillChatFeed" aria-label="Tin nhắn trong phòng" hidden>
                     <div class="chill-chat-feed-head">
                         <strong>Chat phòng</strong>
@@ -1088,6 +1102,7 @@
                         <strong>🎮 Thiết lập mini game</strong>
                         <label>Tên game <input type="text" id="chillGameName" maxlength="40" required placeholder="Đại chiến chọc chọc"></label>
                         <label class="chill-game-option"><input type="checkbox" id="chillGameDog"> 🐕 Cho chó rượt đuổi trong phòng (cắn trừ 5 HP)</label>
+                        <label class="chill-game-option"><input type="checkbox" id="chillGameFootball"> ⚽ Đá bóng: chia 2 đội ngẫu nhiên khi bắt đầu</label>
                         <div class="chill-game-grid">
                             <label>Người chơi tối đa <input type="number" id="chillGameMax" min="2" placeholder="Không giới hạn"></label>
                             <label>Số mạng mỗi người <input type="number" id="chillGameLives" min="1" max="5" value="3" required></label>
@@ -9463,7 +9478,10 @@
         const CHILL_DUO_MS = 16000;
         const CHILL_INVITE_MS = 20000;
         const CHILL_GIFT_MS = 8000; // how long the offered beer stays in the receiver's hand
-        const CHILL_THEMES = ["lounge", "lofi", "rain", "rooftop", "beach", "pub", "nhau", "food", "game"]; // room.chillTheme, set by the host
+        const CHILL_INCENSE_MS = 3 * 60000;
+        const CHILL_INCENSE_MAX = 15; // sticks drawn in the bowl
+        let chillIncenseTimer = 0;
+        const CHILL_THEMES = ["lounge", "lofi", "rain", "rooftop", "beach", "pub", "nhau", "food", "game", "temple", "football"]; // room.chillTheme, set by the host
         const CHILL_NEAR = { x: 12, y: 14 }; // closer than this (percent of the floor) counts as standing together
         let chill = { dancing: false, vote: 0, emote: "", act: null }; // my character
         let chillCastKey = ""; // who is drawn: the floor is rebuilt only when people join / leave
@@ -9512,6 +9530,53 @@
                 $char.removeClass("is-walking");
                 setChillSeat($char, chillSeatAt(x, y));
             }, 800));
+        }
+
+        /* Football theme mini game, this viewer only (nothing saved): when my walk passes the ball it gets kicked the
+           same way; past the left / right edge between the posts is a goal. Percent of the floor box */
+        const chillBall = { x: 50, y: 50, vx: 0, vy: 0, left: 0, right: 0, frame: 0 };
+
+        function drawChillBall() {
+            $("#chillBall").css({ left: `${chillBall.x}%`, top: `${chillBall.y}%` });
+        }
+
+        function kickChillBall(fromX, fromY, toX, toY) {
+            if ($("#chillScene").attr("data-chill-theme") !== "football" || isNaN(fromX) || isNaN(fromY)) return;
+            const dx = toX - fromX, dy = toY - fromY, len = Math.hypot(dx, dy);
+            if (len < 1) return;
+            // Closest point of the walk to the ball
+            const t = Math.max(0, Math.min(1, ((chillBall.x - fromX) * dx + (chillBall.y - fromY) * dy) / (len * len)));
+            if (Math.hypot(fromX + dx * t - chillBall.x, fromY + dy * t - chillBall.y) > 7) return;
+            setTimeout(() => {
+                chillBall.vx = (dx / len) * 2.4;
+                chillBall.vy = (dy / len) * 2.4;
+                if (!chillBall.frame) chillBall.frame = requestAnimationFrame(rollChillBall);
+            }, 800 * t); // when the character reaches it
+        }
+
+        function rollChillBall() {
+            const b = chillBall;
+            b.x += b.vx;
+            b.y += b.vy;
+            if (b.y < 15 || b.y > 95) {
+                b.vy = -b.vy;
+                b.y = Math.min(95, Math.max(15, b.y));
+            }
+            if (b.x < 2 || b.x > 98) {
+                if (b.y > 35 && b.y < 75) {
+                    b.x < 2 ? b.right++ : b.left++; // into the left goal = a point for the right side
+                    $("#chillScore").text(`${b.left} - ${b.right}`);
+                    showToast("⚽ VÀOOO! Goal!");
+                    Object.assign(b, { x: 50, y: 50, vx: 0, vy: 0 });
+                } else {
+                    b.vx = -b.vx;
+                    b.x = Math.min(98, Math.max(2, b.x));
+                }
+            }
+            b.vx *= 0.96;
+            b.vy *= 0.96;
+            drawChillBall();
+            b.frame = Math.hypot(b.vx, b.vy) > 0.05 ? requestAnimationFrame(rollChillBall) : 0;
         }
 
         /* Seats (percent of the floor, same box as the furniture): standing on one = sitting there. Nothing extra is
@@ -9593,6 +9658,7 @@
                 outfit: room ? saved?.outfit || "" : chill.outfit || "",
                 acc: room ? saved?.acc || "" : chill.acc || "",
                 hp: chillHpOf(vitals), beers: vitals.beers || 0, ko: vitals.ko || 0, nap: !!vitals.nap, game: vitals.game || null,
+                incense: saved?.incense || 0,
             };
             // Left while knocked out / dozing (nothing is counting down anymore): back on my feet now
             if (chill.ko && !chillVitalTimers[`${myId}:ko`]) Object.assign(chill, { ko: 0, hp: CHILL_REVIVE_HP });
@@ -9772,9 +9838,28 @@
             $("#chillScene").attr("data-chill-theme", theme);
             $("#chillTheme").val(theme).prop("disabled", !isHost).attr("title", isHost ? "Đổi chủ đề phòng" : "Chỉ chủ phòng đổi được chủ đề");
             $("#chillRainWrap").prop("hidden", theme !== "rain");
+            $("#chillIncenseBtn").prop("hidden", theme !== "temple");
+            renderChillIncense(room);
             if (theme !== "rain") showChillRainPop(false);
             if (theme === "rain" && chillPref("rain")) startChillRain();
             else stopChillRain();
+        }
+
+        function renderChillIncense(room) {
+            clearTimeout(chillIncenseTimer);
+            const now = Date.now();
+            const myId = userIdOf(currentAuthor());
+            // One small stick per person whose incense is burning (mine from `chill`)
+            const burning = Object.entries({ ...(room?.chill || {}), [myId]: chill })
+                .map(([, state]) => state?.incense || 0).filter((at) => at > now);
+            const until = Math.max(0, ...burning);
+            const show = $("#chillScene").attr("data-chill-theme") === "temple" && burning.length > 0;
+            const mine = chill.incense > now;
+            const sticks = show ? Math.min(burning.length, CHILL_INCENSE_MAX) : 0;
+            const $bowl = $("#chillIncense").toggleClass("is-lit", show);
+            if ($bowl.children().length !== sticks) $bowl.html("<i></i>".repeat(sticks)); // same count: keep the smoke going
+            $("#chillIncenseBtn").attr("aria-pressed", String(mine)).toggleClass("is-on", mine);
+            if (show) chillIncenseTimer = setTimeout(() => renderChillIncense(myMusicRoom()), until - now + 100);
         }
 
         // Per-viewer switches, remembered in this browser only (storage blocked: kept until the page reloads)
@@ -10342,6 +10427,7 @@
             if (chill.ko) data.ko = chill.ko;
             if (chill.nap) data.nap = true;
             if (chill.game) data.game = chill.game;
+            if (chill.incense > Date.now()) data.incense = chill.incense;
             const me = $("#chillFloor .chill-char.is-me")[0];
             if (spot) {
                 data.x = Math.round(spot.x * 10) / 10;
@@ -10477,6 +10563,16 @@
             showChillGamePop(false);
         });
 
+        // Incense: mine is chill.{me}.incense (burns until), everyone in the temple room sees any lit stick; tapping again puts mine out
+        $("#chillIncenseBtn, #chillIncense").on("click", function (e) {
+            e.stopPropagation();
+            const on = !(chill.incense > Date.now());
+            chill.incense = on ? Date.now() + CHILL_INCENSE_MS : 0;
+            saveMyChill();
+            renderChillIncense(myMusicRoom());
+            if (on) showToast("🙏 Đã thắp hương. Cầu bình an!");
+        });
+
         $("#chillParty").on("click", function () {
             chillPref("party", !chillPref("party"));
             updateChillParty();
@@ -10506,6 +10602,7 @@
                 return;
             }
             if (seat) ({ x, y } = seat);
+            if ($me.length) kickChillBall(parseFloat($me[0].style.left), parseFloat($me[0].style.top), x, y);
             if (fromBooth) {
                 // Written to the room; its update redraws me on the floor at that spot
                 chill.booth = false;
@@ -10963,7 +11060,8 @@
                     class: "chill-game-meta",
                     text: `👥 ${game.max ? `${players.length}/${game.max}` : `${players.length} người`} · ❤️ ${game.lives} mạng · `
                         + `${game.hits ? `👉 ${game.hits} lần chọc = mất 1 mạng` : "💥 Hết máu = mất 1 mạng"} · ⏱ ${game.minutes} phút`
-                        + (game.dogChaseEnabled ? " · 🐕 Có chó rượt đuổi (-5 HP/lần cắn)" : ""),
+                        + (game.dogChaseEnabled ? " · 🐕 Có chó rượt đuổi (-5 HP/lần cắn)" : "")
+                        + (game.football ? " · ⚽ Đá bóng 2 đội 🔴 vs 🔵" : ""),
                 }),
                 status === "playing" ? $("<p>", { class: "chill-game-clock" }).append("Còn lại ", $("<b>", { class: "chill-game-time", text: chillGameClock(game) })) : null,
                 game.rules ? line("📜 Luật: ", game.rules) : null,
@@ -10982,7 +11080,7 @@
                 $info.append($("<ul>", { class: "chill-game-players" }).append(
                     players.length
                         ? players.map((p) => $("<li>", { class: p.out ? "is-out" : "" }).append(
-                            $("<span>", { text: nameOf(authorOfId(p.id)) }),
+                            $("<span>", { text: `${game.teams?.[p.id] ? `${game.teams[p.id]} ` : ""}${nameOf(authorOfId(p.id))}` }),
                             $("<small>", { text: p.out ? "☠️ Bị loại" : "❤️".repeat(p.lives) })
                         ))
                         : $("<li>", { class: "is-empty", text: "Chưa có ai đăng ký" })
@@ -11019,6 +11117,7 @@
             $("#chillGameRules").val(game?.rules || "");
             $("#chillGameChallenge").val(game?.challenge || "");
             $("#chillGameDog").prop("checked", !!game?.dogChaseEnabled || game?.type === "dog-chase");
+            $("#chillGameFootball").prop("checked", !!game?.football);
             $("#chillGameName").trigger("focus");
         }
 
@@ -11390,6 +11489,7 @@
                 rules: $("#chillGameRules").val().trim().slice(0, 200),
                 challenge: $("#chillGameChallenge").val().trim().slice(0, 200),
                 dogChaseEnabled: $("#chillGameDog").prop("checked"),
+                football: $("#chillGameFootball").prop("checked"),
                 ...(old?.dog ? { dog: { ...old.dog, active: false, targetId: "", mode: "idle" } } : {}),
                 status: "waiting",
                 endsAt: 0,
@@ -11474,9 +11574,16 @@
                 const dog = game.dogChaseEnabled
                     ? createChillDog(game.dog?.speed, game.dog)
                     : game.dog;
+                // Football: shuffle the players, then alternate them into 🔴 / 🔵
+                const teams = {};
+                if (game.football) {
+                    chillGamePlayers(room, game).map((p) => [Math.random(), p.id]).sort((a, b) => a[0] - b[0])
+                        .forEach(([, id], i) => { teams[id] = i % 2 ? "🔵" : "🔴"; });
+                }
                 saveChillGame({
                     ...game,
                     ...(dog ? { dog } : {}),
+                    ...(game.football ? { teams } : {}),
                     status: "playing",
                     endsAt: Date.now() + game.minutes * 60000,
                 });
