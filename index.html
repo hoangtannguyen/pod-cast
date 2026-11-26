@@ -1006,7 +1006,7 @@
                     <div class="chill-nextup" id="chillNextUpBar" hidden><span id="chillNextUp"></span></div>
                 </div>
                 <div class="chill-floor" id="chillFloor"></div>
-                <!-- Football theme mini game (this viewer only): walk through the ball to kick it into a side goal -->
+                <!-- Football theme mini game (synced through chill.{userId}.kick): walk through the ball to kick it into a side goal -->
                 <div class="chill-pitch" aria-hidden="true">
                     <span class="chill-goal is-left"></span>
                     <span class="chill-goal is-right"></span>
@@ -9532,12 +9532,61 @@
             }, 800));
         }
 
-        /* Football theme mini game, this viewer only (nothing saved): when my walk passes the ball it gets kicked the
-           same way; past the left / right edge between the posts is a goal. Percent of the floor box */
-        const chillBall = { x: 50, y: 50, vx: 0, vy: 0, left: 0, right: 0, frame: 0 };
+        /* Football theme mini game: when my walk passes the ball it gets kicked the same way; past the left / right edge
+           between the posts is a goal. The latest kick (chill.{userId}.kick: start spot, speed, server time, score before it)
+           is replayed in fixed steps by every client, so the ball and the score are the same for the whole room */
+        const CHILL_BALL_STEP_MS = 1000 / 60;
+        const chillBall = { kick: null, frame: 0, toasted: 0, x: 50, y: 50 };
 
-        function drawChillBall() {
-            $("#chillBall").css({ left: `${chillBall.x}%`, top: `${chillBall.y}%` });
+        // Where the kick has taken the ball after `steps` frames; a goal puts it back on the center spot
+        function simulateChillBall(kick, steps) {
+            const b = { x: kick.x, y: kick.y, vx: kick.vx, vy: kick.vy, l: kick.l || 0, r: kick.r || 0, goal: false, done: false };
+            for (let i = 0; i < steps; i++) {
+                b.x += b.vx;
+                b.y += b.vy;
+                if (b.y < 15 || b.y > 95) {
+                    b.vy = -b.vy;
+                    b.y = Math.min(95, Math.max(15, b.y));
+                }
+                if (b.x < 2 || b.x > 98) {
+                    if (b.y > 35 && b.y < 75) {
+                        b.x < 2 ? b.r++ : b.l++; // into the left goal = a point for the right side
+                        return Object.assign(b, { x: 50, y: 50, goal: true, done: true });
+                    }
+                    b.vx = -b.vx;
+                    b.x = Math.min(98, Math.max(2, b.x));
+                }
+                b.vx *= 0.96;
+                b.vy *= 0.96;
+                if (Math.hypot(b.vx, b.vy) < 0.05) return Object.assign(b, { done: true });
+            }
+            return b;
+        }
+
+        function rollChillBall() {
+            const kick = chillBall.kick;
+            const steps = Math.max(0, Math.floor((serverNow() - kick.at) / CHILL_BALL_STEP_MS));
+            const b = simulateChillBall(kick, steps);
+            Object.assign(chillBall, { x: b.x, y: b.y });
+            $("#chillBall").css({ left: `${b.x}%`, top: `${b.y}%` });
+            $("#chillScore").text(`${b.l} - ${b.r}`);
+            if (b.goal && chillBall.toasted !== kick.at) {
+                chillBall.toasted = kick.at;
+                if (serverNow() - kick.at < 10000) showToast("⚽ VÀOOO! Goal!"); // not for goals from before I came in
+            }
+            chillBall.frame = b.done ? 0 : requestAnimationFrame(rollChillBall);
+        }
+
+        // Picks up the newest kick in the room (mine from `chill`)
+        function syncChillBall(room) {
+            const myId = userIdOf(currentAuthor());
+            const kick = Object.values({ ...(room?.chill || {}), [myId]: chill })
+                .map((state) => state?.kick).filter((k) => k && Number.isFinite(k.at))
+                .reduce((last, k) => (!last || k.at > last.at ? k : last), null);
+            if (!kick || kick.at === chillBall.kick?.at) return;
+            chillBall.kick = kick;
+            cancelAnimationFrame(chillBall.frame);
+            rollChillBall();
         }
 
         function kickChillBall(fromX, fromY, toX, toY) {
@@ -9547,36 +9596,14 @@
             // Closest point of the walk to the ball
             const t = Math.max(0, Math.min(1, ((chillBall.x - fromX) * dx + (chillBall.y - fromY) * dy) / (len * len)));
             if (Math.hypot(fromX + dx * t - chillBall.x, fromY + dy * t - chillBall.y) > 7) return;
-            setTimeout(() => {
-                chillBall.vx = (dx / len) * 2.4;
-                chillBall.vy = (dy / len) * 2.4;
-                if (!chillBall.frame) chillBall.frame = requestAnimationFrame(rollChillBall);
-            }, 800 * t); // when the character reaches it
-        }
-
-        function rollChillBall() {
-            const b = chillBall;
-            b.x += b.vx;
-            b.y += b.vy;
-            if (b.y < 15 || b.y > 95) {
-                b.vy = -b.vy;
-                b.y = Math.min(95, Math.max(15, b.y));
-            }
-            if (b.x < 2 || b.x > 98) {
-                if (b.y > 35 && b.y < 75) {
-                    b.x < 2 ? b.right++ : b.left++; // into the left goal = a point for the right side
-                    $("#chillScore").text(`${b.left} - ${b.right}`);
-                    showToast("⚽ VÀOOO! Goal!");
-                    Object.assign(b, { x: 50, y: 50, vx: 0, vy: 0 });
-                } else {
-                    b.vx = -b.vx;
-                    b.x = Math.min(98, Math.max(2, b.x));
-                }
-            }
-            b.vx *= 0.96;
-            b.vy *= 0.96;
-            drawChillBall();
-            b.frame = Math.hypot(b.vx, b.vy) > 0.05 ? requestAnimationFrame(rollChillBall) : 0;
+            const now = chillBall.kick ? simulateChillBall(chillBall.kick, Infinity) : { l: 0, r: 0 };
+            const round = (n) => Math.round(n * 1000) / 1000;
+            chill.kick = {
+                x: round(chillBall.x), y: round(chillBall.y), vx: round((dx / len) * 2.4), vy: round((dy / len) * 2.4),
+                at: Math.round(serverNow() + 800 * t), // when the character reaches it
+                l: now.l, r: now.r,
+            };
+            syncChillBall(myMusicRoom());
         }
 
         /* Seats (percent of the floor, same box as the furniture): standing on one = sitting there. Nothing extra is
@@ -9659,6 +9686,7 @@
                 acc: room ? saved?.acc || "" : chill.acc || "",
                 hp: chillHpOf(vitals), beers: vitals.beers || 0, ko: vitals.ko || 0, nap: !!vitals.nap, game: vitals.game || null,
                 incense: saved?.incense || 0,
+                kick: saved?.kick || null,
             };
             // Left while knocked out / dozing (nothing is counting down anymore): back on my feet now
             if (chill.ko && !chillVitalTimers[`${myId}:ko`]) Object.assign(chill, { ko: 0, hp: CHILL_REVIVE_HP });
@@ -9840,6 +9868,7 @@
             $("#chillRainWrap").prop("hidden", theme !== "rain");
             $("#chillIncenseBtn").prop("hidden", theme !== "temple");
             renderChillIncense(room);
+            syncChillBall(room);
             if (theme !== "rain") showChillRainPop(false);
             if (theme === "rain" && chillPref("rain")) startChillRain();
             else stopChillRain();
@@ -10428,6 +10457,7 @@
             if (chill.nap) data.nap = true;
             if (chill.game) data.game = chill.game;
             if (chill.incense > Date.now()) data.incense = chill.incense;
+            if (chill.kick) data.kick = chill.kick;
             const me = $("#chillFloor .chill-char.is-me")[0];
             if (spot) {
                 data.x = Math.round(spot.x * 10) / 10;
