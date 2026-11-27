@@ -1012,6 +1012,8 @@
                     <span class="chill-goal is-right"></span>
                     <span class="chill-ball" id="chillBall">⚽</span>
                     <span class="chill-score" id="chillScore">0 - 0</span>
+                    <!-- Hold to charge, release to shoot from where my character stands (keyboard: a medium shot) -->
+                    <button type="button" class="chill-shoot" id="chillShoot" aria-label="Sút bóng: giữ để lấy lực, thả để sút">🦶 Sút</button>
                 </div>
                 <aside class="chill-chat-feed" id="chillChatFeed" aria-label="Tin nhắn trong phòng" hidden>
                     <div class="chill-chat-feed-head">
@@ -5244,26 +5246,41 @@
             updateCarousel($wrap);
         }
 
+        // Several items show two at a time
+        function carouselVisible(count) {
+            return count > 1 ? 2 : 1;
+        }
+
+        // Distance between two neighbouring slides (slide width + gap)
+        function carouselStep(track) {
+            const slides = track.children;
+            if (slides.length > 1) return slides[1].offsetLeft - slides[0].offsetLeft || 1;
+            return track.clientWidth || 1;
+        }
+
         function updateCarousel($wrap) {
             const $track = $wrap.find(".media-track");
             const $slides = $track.children();
             const count = $slides.length;
-            const index = Math.round($track.scrollLeft() / ($track.width() || 1));
+            const visible = carouselVisible(count);
+            const last = Math.max(0, count - visible);
+            const index = Math.min(last, Math.round($track.scrollLeft() / carouselStep($track[0])));
+            const isVisible = (i) => i >= index && i < index + visible;
 
-            $wrap.find(".media-dot").removeClass("is-active").eq(index).addClass("is-active");
-            $wrap.find(".media-counter").text(count > 1 ? `${index + 1}/${count}` : "").toggle(count > 1);
-            $wrap.find(".media-prev").toggle(count > 1 && index > 0);
-            $wrap.find(".media-next").toggle(count > 1 && index < count - 1);
+            $wrap.find(".media-dot").each(function (i) { $(this).toggleClass("is-active", isVisible(i)); });
+            $wrap.find(".media-counter").text(count > 1 ? `${index + visible}/${count}` : "").toggle(count > 1);
+            $wrap.find(".media-prev").toggle(count > visible && index > 0);
+            $wrap.find(".media-next").toggle(count > visible && index < last);
 
             // Pause videos that have been swiped away
             $slides.each(function (i) {
-                if (i !== index) $(this).find("video").each(function () { this.pause(); });
+                if (!isVisible(i)) $(this).find("video").each(function () { this.pause(); });
             });
         }
 
         function slideCarousel($wrap, direction) {
             const track = $wrap.find(".media-track")[0];
-            track.scrollBy({ left: direction * track.clientWidth, behavior: "smooth" });
+            track.scrollBy({ left: direction * carouselStep(track), behavior: "smooth" });
         }
 
         /* ---------- Infinite scroll ---------- */
@@ -6097,7 +6114,7 @@
             })
             .on("click", ".item-thumb", function () {
                 const track = $(this).closest(".post").find(".media-track")[0];
-                track.scrollTo({ left: Number($(this).attr("data-index")) * track.clientWidth, behavior: "smooth" });
+                track.scrollTo({ left: Number($(this).attr("data-index")) * carouselStep(track), behavior: "smooth" });
             });
 
         /* Floating shortcuts (#quickDock): one panel open at a time, closed by its ✕, Escape or a click outside */
@@ -9575,6 +9592,7 @@
                 if (serverNow() - kick.at < 10000) showToast("⚽ VÀOOO! Goal!"); // not for goals from before I came in
             }
             chillBall.frame = b.done ? 0 : requestAnimationFrame(rollChillBall);
+            if (b.done) $("#chillBall").removeAttr("data-power");
         }
 
         // Picks up the newest kick in the room (mine from `chill`)
@@ -9585,6 +9603,7 @@
                 .reduce((last, k) => (!last || k.at > last.at ? k : last), null);
             if (!kick || kick.at === chillBall.kick?.at) return;
             chillBall.kick = kick;
+            $("#chillBall").attr("data-power", chillShotTier(kick));
             cancelAnimationFrame(chillBall.frame);
             rollChillBall();
         }
@@ -9596,15 +9615,66 @@
             // Closest point of the walk to the ball
             const t = Math.max(0, Math.min(1, ((chillBall.x - fromX) * dx + (chillBall.y - fromY) * dy) / (len * len)));
             if (Math.hypot(fromX + dx * t - chillBall.x, fromY + dy * t - chillBall.y) > 7) return;
+            sendChillKick(dx / len, dy / len, 2.4, 800 * t); // when the character reaches it
+        }
+
+        // A kick from where the ball is now: direction (unit), speed (% of the floor per step), delay in ms
+        function sendChillKick(ux, uy, speed, delay = 0) {
             const now = chillBall.kick ? simulateChillBall(chillBall.kick, Infinity) : { l: 0, r: 0 };
             const round = (n) => Math.round(n * 1000) / 1000;
             chill.kick = {
-                x: round(chillBall.x), y: round(chillBall.y), vx: round((dx / len) * 2.4), vy: round((dy / len) * 2.4),
-                at: Math.round(serverNow() + 800 * t), // when the character reaches it
-                l: now.l, r: now.r,
+                x: round(chillBall.x), y: round(chillBall.y), vx: round(ux * speed), vy: round(uy * speed),
+                at: Math.round(serverNow() + delay), l: now.l, r: now.r,
             };
             syncChillBall(myMusicRoom());
         }
+
+        // Shoot button: the longer it is held (up to 1s) the harder the shot; aimed from my character through the ball
+        const CHILL_SHOT_SPEED = [2.4, 6];
+        const CHILL_SHOT_TIERS = ["🦶 Nhẹ", "💨 Mạnh", "🔥 Siêu mạnh"]; // by thirds of the power
+        let chillShotStart = 0;
+        let chillShotTimer = 0;
+
+        // Power tier (0-2) of a kick from its speed, so everyone sees the same trail on the ball
+        function chillShotTier(kick) {
+            const power = (Math.hypot(kick.vx, kick.vy) - CHILL_SHOT_SPEED[0]) / (CHILL_SHOT_SPEED[1] - CHILL_SHOT_SPEED[0]);
+            return Math.max(0, Math.min(2, Math.floor(power * 3)));
+        }
+
+        function chillShoot(power) {
+            const me = $("#chillFloor .chill-char.is-me")[0];
+            if (!me) return;
+            const dx = chillBall.x - parseFloat(me.style.left), dy = chillBall.y - parseFloat(me.style.top);
+            const len = Math.hypot(dx, dy);
+            if (len > 12) {
+                showToast("Lại gần bóng hơn để sút nhé ⚽");
+                return;
+            }
+            const facing = $(me).hasClass("is-facing-left") ? -1 : 1; // standing on the ball: shoot the way I face
+            sendChillKick(len < 1 ? facing : dx / len, len < 1 ? 0 : dy / len, CHILL_SHOT_SPEED[0] + (CHILL_SHOT_SPEED[1] - CHILL_SHOT_SPEED[0]) * power);
+            saveMyChill();
+        }
+
+        $("#chillShoot")
+            .on("pointerdown", function () {
+                chillShotStart = Date.now();
+                const $btn = $(this).addClass("is-charging");
+                chillShotTimer = setInterval(() => {
+                    $btn.text(CHILL_SHOT_TIERS[Math.min(2, Math.floor(((Date.now() - chillShotStart) / 1000) * 3))]);
+                }, 100);
+            })
+            .on("pointerup pointerleave", function (e) {
+                if (!chillShotStart) return;
+                const power = Math.min(1, (Date.now() - chillShotStart) / 1000);
+                chillShotStart = 0;
+                clearInterval(chillShotTimer);
+                $(this).removeClass("is-charging").text("🦶 Sút");
+                if (e.type === "pointerup") chillShoot(power);
+            })
+            .on("click", function (e) {
+                e.stopPropagation();
+                if (e.detail === 0) chillShoot(0.5); // keyboard
+            });
 
         /* Seats (percent of the floor, same box as the furniture): standing on one = sitting there. Nothing extra is
            saved, every client works it out from x / y. Seats by a table get a steaming drink in front */

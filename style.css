@@ -845,9 +845,21 @@ body.no-scroll {
     background-color: #000;
 }
 
-/* Several items: same square frame so the carousel does not jump in height */
+/* Several items: two side by side in the same portrait frame; the arrows move one item at a time */
+.post-media.is-multi {
+    background-color: transparent;
+}
+
+.post-media.is-multi .media-track {
+    gap: 4px;
+}
+
 .post-media.is-multi .media-slide {
-    aspect-ratio: 1;
+    flex-basis: calc(50% - 2px);
+    aspect-ratio: 4 / 5;
+    overflow: hidden;
+    border-radius: 8px;
+    background-color: #000;
 }
 
 .post-media.is-multi .media-slide img,
@@ -13006,4 +13018,44 @@ a.profile-about-row:hover {
         animation: none;
         opacity: 0.4;
     }
+}
+
+/* Shoot button: hold to fill the power bar */
+.chill-shoot {
+    position: absolute;
+    right: 8px;
+    bottom: 8px;
+    padding: 6px 14px;
+    border: 2px solid #f8fafc;
+    border-radius: 999px;
+    background: #15803d;
+    color: #f8fafc;
+    font-weight: 800;
+    pointer-events: auto;
+    cursor: pointer;
+    touch-action: none;
+    user-select: none;
+}
+
+.chill-shoot.is-charging {
+    background: linear-gradient(90deg, #dc2626, #facc15) left / 0% 100% no-repeat, #15803d;
+    animation: chill-shot-charge 1s linear forwards;
+}
+
+@keyframes chill-shot-charge {
+    to { background-size: 100% 100%, auto; }
+}
+
+/* Trail on the rolling ball by shot power (data-power 0-2) */
+.chill-ball[data-power="1"]::after,
+.chill-ball[data-power="2"]::after {
+    content: "💨";
+    position: absolute;
+    right: 70%;
+    top: 0;
+    font-size: 16px;
+}
+
+.chill-ball[data-power="2"]::after {
+    content: "🔥";
 }
