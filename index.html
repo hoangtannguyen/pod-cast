@@ -61,6 +61,14 @@
 </head>
 
 <body>
+    <!-- Loading screen: covers the page until the first posts are in (removed by hideSplash) -->
+    <div class="app-splash" id="appSplash" role="status" aria-label="VibeGram đang tải">
+        <img class="app-splash-logo" src="images/icon-192.png" alt="">
+        <span class="app-splash-name">VibeGram</span>
+        <span class="app-splash-text">Đang tải<span class="app-splash-dots"></span></span>
+    </div>
+    <!-- Never keep the page covered if loading hangs -->
+    <script>setTimeout(function () { var s = document.getElementById("appSplash"); if (s) s.remove(); }, 10000);</script>
     <header class="topbar">
         <div class="topbar-inner">
             <h1 class="logo">
@@ -5548,6 +5556,7 @@
             } finally {
                 isLoadingPage = false;
                 $("#feedLoader").hide();
+                if (isFirstPage) $("#appSplash").fadeOut(250, function () { $(this).remove(); });
                 watchFeedLikes();
                 // Re-observing fires the callback again if the sentinel is still on screen
                 // (e.g. a tall screen with only a few posts), so the page keeps filling up

@@ -3854,6 +3854,57 @@ a.profile-about-row:hover {
     text-align: center;
 }
 
+/* Loading screen while the first posts load */
+.app-splash {
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    background-color: var(--bg);
+}
+
+.app-splash-logo {
+    width: 88px;
+    height: 88px;
+    animation: splash-pulse 1.4s ease-in-out infinite;
+}
+
+.app-splash-name {
+    font-size: 26px;
+    font-weight: 800;
+    background: linear-gradient(90deg, #5b5bf7, #c13ad6);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+}
+
+.app-splash-text {
+    font-size: 14px;
+    color: var(--muted);
+}
+
+.app-splash-dots::after {
+    content: "";
+    animation: splash-dots 1.2s steps(4) infinite;
+}
+
+@keyframes splash-pulse {
+    50% {
+        transform: scale(1.08);
+    }
+}
+
+@keyframes splash-dots {
+    0% { content: ""; }
+    25% { content: "."; }
+    50% { content: ".."; }
+    75% { content: "..."; }
+}
+
 /* "Cài app VibeGram" steps */
 .install-steps {
     margin: 0 0 12px;
