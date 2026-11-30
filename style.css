@@ -3854,6 +3854,27 @@ a.profile-about-row:hover {
     text-align: center;
 }
 
+/* "Cài app VibeGram" steps */
+.install-steps {
+    margin: 0 0 12px;
+    padding-left: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 14px;
+    line-height: 1.5;
+}
+
+.install-guide {
+    display: block;
+    width: 100%;
+    max-height: 45vh;
+    object-fit: contain;
+    margin-bottom: 12px;
+    border-radius: 10px;
+    background-color: #000;
+}
+
 /* "Đăng bài" scrolls here; keep it clear of the sticky header */
 #newPostForm {
     scroll-margin-top: 76px;

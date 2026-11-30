@@ -40,6 +40,11 @@
                 navigator.serviceWorker.register("service-worker.js").catch(function (err) { console.error(err); });
             });
         }
+        // Android / desktop Chrome: keep the install prompt for the "Cài app" buttons (it can fire before the app script runs)
+        window.addEventListener("beforeinstallprompt", function (e) {
+            e.preventDefault();
+            window.deferredInstallPrompt = e;
+        });
     </script>
 </head>
 
@@ -141,6 +146,10 @@
                         <button type="button" class="admin-menu-item" data-proxy="#btnTheme" role="menuitem">
                             <i class="fa-regular fa-moon" id="moreThemeIcon"></i>
                             <span id="moreThemeLabel">Chế độ tối</span>
+                        </button>
+                        <button type="button" class="admin-menu-item install-app-btn" id="moreInstall" role="menuitem">
+                            <i class="fa-solid fa-mobile-screen-button"></i>
+                            <span>Cài app VibeGram</span>
                         </button>
                         <button type="button" class="admin-menu-item" data-proxy="#btnLogin" id="moreLogin" role="menuitem">
                             <i class="fa-solid fa-right-to-bracket"></i>
@@ -867,7 +876,32 @@
             <p class="modal-switch">
                 Chưa có tài khoản? <button type="button" class="link-btn" id="loginToProfile">Tạo tên mới</button>
             </p>
+            <p class="modal-switch">
+                <button type="button" class="link-btn install-app-btn">
+                    <i class="fa-solid fa-mobile-screen-button"></i> Cài VibeGram như app
+                </button>
+            </p>
         </form>
+    </div>
+
+    <!-- How to install on iPhone (Safari has no install prompt) and other browsers without one -->
+    <div class="modal" id="installModal" style="display:none" role="dialog" aria-modal="true" aria-labelledby="installTitle">
+        <div class="modal-card">
+            <h2 class="modal-title" id="installTitle">Cài app VibeGram 📲</h2>
+            <ol class="install-steps" id="installStepsIos">
+                <li>Mở trang này bằng <strong>Safari</strong></li>
+                <li>Bấm nút <strong>Chia sẻ</strong> <i class="fa-solid fa-arrow-up-from-bracket"></i> ở giữa thanh dưới cùng</li>
+                <li>Chọn <strong>Thêm vào MH chính</strong> → <strong>Thêm</strong></li>
+            </ol>
+            <img class="install-guide" id="installGuideIos" src="images/ios-install-guide.png" alt="Nút Chia sẻ ở giữa thanh dưới cùng của Safari" loading="lazy">
+            <ol class="install-steps" id="installStepsOther">
+                <li>Mở menu của trình duyệt <i class="fa-solid fa-ellipsis-vertical"></i></li>
+                <li>Chọn <strong>Cài đặt ứng dụng</strong> hoặc <strong>Thêm vào màn hình chính</strong></li>
+            </ol>
+            <div class="modal-actions">
+                <button type="button" class="btn-primary modal-close">Đã hiểu</button>
+            </div>
+        </div>
     </div>
 
     <!-- Admin login popup -->
@@ -2779,6 +2813,31 @@
             closeMoreMenu();
             $($(this).attr("data-proxy")).trigger("click");
         });
+
+        /* ---------- Install as an app ---------- */
+
+        // Already opened from the home-screen icon: nothing to install
+        const isInstalledApp = window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+        const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
+        $(".install-app-btn").toggle(!isInstalledApp);
+
+        // Chrome / Android installs right away; iPhone (and browsers without the prompt) get the steps
+        $(".install-app-btn").on("click", async function () {
+            closeMoreMenu();
+            const prompt = window.deferredInstallPrompt;
+            if (prompt) {
+                window.deferredInstallPrompt = null;
+                prompt.prompt();
+                await prompt.userChoice;
+                return;
+            }
+            $("#installStepsIos, #installGuideIos").toggle(isIos);
+            $("#installStepsOther").toggle(!isIos);
+            $("#installModal").fadeIn(150);
+        });
+
+        window.addEventListener("appinstalled", () => $(".install-app-btn").hide());
 
         $(document).on("click", function (e) {
             if (!$(e.target).closest("#moreWrap").length) closeMoreMenu();
