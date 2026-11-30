@@ -45,6 +45,18 @@
             e.preventDefault();
             window.deferredInstallPrompt = e;
         });
+        // Red number on the app icon: unread notifications + unread messages (installed app only;
+        // iPhone also needs notifications allowed). Kept here so any part of the app can call it early.
+        window.setAppBadgePart = (function () {
+            var parts = {};
+            return function (key, count) {
+                parts[key] = count;
+                if (!("setAppBadge" in navigator)) return;
+                var total = 0;
+                for (var k in parts) total += parts[k];
+                (total > 0 ? navigator.setAppBadge(total) : navigator.clearAppBadge()).catch(function () {});
+            };
+        })();
     </script>
 </head>
 
@@ -150,6 +162,10 @@
                         <button type="button" class="admin-menu-item install-app-btn" id="moreInstall" role="menuitem">
                             <i class="fa-solid fa-mobile-screen-button"></i>
                             <span>Cài app VibeGram</span>
+                        </button>
+                        <button type="button" class="admin-menu-item" id="moreNotifyPermission" role="menuitem" style="display:none">
+                            <i class="fa-regular fa-bell"></i>
+                            <span>Bật thông báo</span>
                         </button>
                         <button type="button" class="admin-menu-item" data-proxy="#btnLogin" id="moreLogin" role="menuitem">
                             <i class="fa-solid fa-right-to-bracket"></i>
@@ -2020,6 +2036,7 @@
             $("#btnChat").toggle(!!me);
             const unreadTotal = [...unreadByFriend.values()].reduce((sum, n) => sum + n, 0) + unreadGroups;
             $("#chatBadge, #chatBadgeNav").text(unreadTotal > 9 ? "9+" : unreadTotal).toggle(unreadTotal > 0);
+            window.setAppBadgePart("chat", unreadTotal);
             // Phone menus mirror the header
             $("#moreLogin").toggle(!me);
             $("#moreLogout").toggle(!!me);
@@ -2838,6 +2855,18 @@
         });
 
         window.addEventListener("appinstalled", () => $(".install-app-btn").hide());
+
+        // Asked only once the user taps it (browsers block asking on page load); on iPhone the
+        // Notification API exists only inside the installed app, so the item shows up there only
+        const canAskNotify = () => "Notification" in window && Notification.permission === "default";
+        $("#moreNotifyPermission").toggle(canAskNotify());
+
+        $("#moreNotifyPermission").on("click", async function () {
+            closeMoreMenu();
+            const result = await Notification.requestPermission();
+            $(this).toggle(canAskNotify());
+            if (result === "granted") showToast("Đã bật thông báo 🔔");
+        });
 
         $(document).on("click", function (e) {
             if (!$(e.target).closest("#moreWrap").length) closeMoreMenu();
@@ -7019,6 +7048,7 @@
         function renderNotifyBadge() {
             $("#notifyBadge").text(unreadCount > 9 ? "9+" : unreadCount).toggle(unreadCount > 0);
             $("#btnNotify").toggleClass("has-new", unreadCount > 0);
+            window.setAppBadgePart("notify", unreadCount);
             $("#notifyEmpty").toggle(!$("#notifyList").children().length);
         }
 
